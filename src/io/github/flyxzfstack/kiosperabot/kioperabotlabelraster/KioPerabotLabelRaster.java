@@ -16,12 +16,14 @@ import com.google.appinventor.components.runtime.Form;
 import com.google.appinventor.components.runtime.errors.YailRuntimeError;
 import com.google.appinventor.components.runtime.util.YailList;
 
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 
 @Extension(
-    description = "Membuat label QR dan informasi barang menjadi data raster ESC/POS untuk printer thermal.",
+    description = "Membuat label QR dan informasi barang menjadi data raster ESC/POS untuk printer thermal 58 mm.",
     icon = "icon.png"
 )
 public class KioPerabotLabelRaster extends AndroidNonvisibleComponent {
@@ -33,89 +35,163 @@ public class KioPerabotLabelRaster extends AndroidNonvisibleComponent {
     form = container.$form();
   }
 
-  @SimpleFunction(description = "Membuat data byte ESC/POS raster dari gambar QR dan teks nama, harga, serta kode barang. Gunakan hasilnya pada BluetoothClient.SendBytes.")
-  public YailList CreateLabelRaster(String qrPath, String itemName, String itemPrice,
-                                    String itemCode, int paperWidth, int qrSize,
-                                    int blackThreshold) {
+  @SimpleFunction(
+      description = "Membuat data byte ESC/POS raster dari gambar QR dan teks nama, harga, serta kode barang. Hasilnya dikirim ke BluetoothClient.SendBytes."
+  )
+  public YailList CreateLabelRaster(
+      String qrPath, String itemName, String itemPrice, String itemCode,
+      int paperWidth, int qrSize, int blackThreshold) {
+
     Bitmap qr = null;
     Bitmap label = null;
+
     try {
       if (paperWidth < 256 || paperWidth > 576 || paperWidth % 8 != 0) {
-        throw new IllegalArgumentException("Lebar kertas harus kelipatan 8, antara 256 dan 576 pixel.");
+        throw new IllegalArgumentException(
+            "paperWidth harus kelipatan 8, antara 256 sampai 576 pixel.");
       }
-      if (qrSize < 64 || qrSize > 240) {
-        throw new IllegalArgumentException("Ukuran QR harus antara 64 dan 240 pixel.");
+      if (qrSize < 64 || qrSize > 240 || qrSize + 32 >= paperWidth) {
+        throw new IllegalArgumentException(
+            "qrSize harus 64-240 pixel dan harus menyisakan ruang untuk teks.");
       }
       if (blackThreshold < 0 || blackThreshold > 255) {
-        throw new IllegalArgumentException("Ambang hitam harus antara 0 dan 255.");
+        throw new IllegalArgumentException(
+            "blackThreshold harus antara 0 sampai 255.");
       }
 
       qr = loadBitmap(qrPath);
       if (qr == null) {
-        throw new IllegalArgumentException("Gambar QR tidak dapat dibuka. Periksa PathQR.");
+        throw new IllegalArgumentException(
+            "File QR tidak ditemukan atau tidak bisa dibaca. Path diterima: "
+            + safeText(qrPath)
+            + ". Pastikan GenerateBarCode sudah selesai dan PathQR menunjuk file PNG yang benar.");
       }
 
       int margin = 8;
-      int textX = qrSize + 2 * margin + 8;
+      int textX = qrSize + (2 * margin) + 8;
       int textWidth = paperWidth - textX - margin;
-      int labelHeight = Math.max(qrSize + 2 * margin, 160);
+      if (textWidth < 80) {
+        throw new IllegalArgumentException(
+            "Ruang teks terlalu sempit. Kecilkan qrSize atau perbesar paperWidth.");
+      }
+
+      int labelHeight = Math.max(qrSize + (2 * margin), 160);
       labelHeight = ((labelHeight + 7) / 8) * 8;
 
-      label = Bitmap.createBitmap(paperWidth, labelHeight, Bitmap.Config.ARGB_8888);
+      label = Bitmap.createBitmap(
+          paperWidth, labelHeight, Bitmap.Config.ARGB_8888);
       Canvas canvas = new Canvas(label);
       canvas.drawColor(Color.WHITE);
 
-      Paint imagePaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+      Paint imagePaint = new Paint(
+          Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
       canvas.drawBitmap(qr, null,
-          new android.graphics.Rect(margin, margin, margin + qrSize, margin + qrSize), imagePaint);
+          new android.graphics.Rect(
+              margin, margin, margin + qrSize, margin + qrSize),
+          imagePaint);
 
-      Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-      textPaint.setColor(Color.BLACK);
-      textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-      textPaint.setTextSize(22f);
+      Paint namePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+      namePaint.setColor(Color.BLACK);
+      namePaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+      namePaint.setTextSize(22f);
 
-      Paint normalPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-      normalPaint.setColor(Color.BLACK);
-      normalPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.NORMAL));
-      normalPaint.setTextSize(20f);
+      Paint detailPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+      detailPaint.setColor(Color.BLACK);
+      detailPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.NORMAL));
+      detailPaint.setTextSize(18f);
 
       int y = 30;
-      y = drawWrappedText(canvas, itemName == null ? "" : itemName, textPaint,
+      y = drawWrappedText(canvas, safeText(itemName), namePaint,
           textX, y, textWidth, 26, 2);
       y += 5;
-      canvas.drawText("Rp " + (itemPrice == null ? "" : itemPrice), textX, y, textPaint);
-      y += 30;
-      canvas.drawText("Kode: " + (itemCode == null ? "" : itemCode), textX, y, normalPaint);
+      canvas.drawText("Rp " + safeText(itemPrice), textX, y, namePaint);
+      y += 28;
+      canvas.drawText("Kode: " + safeText(itemCode), textX, y, detailPaint);
 
       return toEscPosRaster(label, blackThreshold);
+
     } catch (Exception e) {
-      throw new YailRuntimeError(e.getMessage() == null ? "Gagal membuat label raster." : e.getMessage(),
-          "KioPerabotLabelRaster");
+      String message = e.getMessage();
+      if (message == null || message.trim().length() == 0) {
+        message = "Gagal membuat label raster.";
+      }
+      throw new YailRuntimeError(message, "KioPerabotLabelRaster");
+
     } finally {
       if (qr != null && !qr.isRecycled()) qr.recycle();
       if (label != null && !label.isRecycled()) label.recycle();
     }
   }
 
-  private Bitmap loadBitmap(String path) throws Exception {
-    if (path == null || path.trim().length() == 0) return null;
-    String p = path.trim();
-    if (p.startsWith("content://")) {
-      InputStream in = form.getContentResolver().openInputStream(Uri.parse(p));
-      if (in == null) return null;
-      try { return BitmapFactory.decodeStream(in); } finally { in.close(); }
+  /* Membaca content URI, file URI, path absolut, dan folder privat aplikasi. */
+  private Bitmap loadBitmap(String inputPath) throws Exception {
+    if (inputPath == null || inputPath.trim().length() == 0) return null;
+
+    String path = inputPath.trim();
+
+    if (path.startsWith("content://")) {
+      InputStream input = form.getContentResolver()
+          .openInputStream(Uri.parse(path));
+      if (input == null) return null;
+      try {
+        return BitmapFactory.decodeStream(input);
+      } finally {
+        input.close();
+      }
     }
-    if (p.startsWith("file://")) p = Uri.parse(p).getPath();
-    if (p.startsWith("file:/")) p = Uri.parse(p).getPath();
-    return BitmapFactory.decodeFile(p);
+
+    if (path.startsWith("file://") || path.startsWith("file:/")) {
+      path = Uri.parse(path).getPath();
+    }
+
+    Bitmap bitmap = decodeFile(path);
+    if (bitmap != null) return bitmap;
+
+    String fileName = new File(path).getName();
+
+    File externalDir = form.getExternalFilesDir(null);
+    if (externalDir != null) {
+      bitmap = decodeFile(new File(externalDir, fileName).getAbsolutePath());
+      if (bitmap != null) return bitmap;
+    }
+
+    File internalDir = form.getFilesDir();
+    if (internalDir != null) {
+      bitmap = decodeFile(new File(internalDir, fileName).getAbsolutePath());
+      if (bitmap != null) return bitmap;
+    }
+
+    return null;
+  }
+
+  private Bitmap decodeFile(String path) throws Exception {
+    if (path == null || path.trim().length() == 0) return null;
+    File file = new File(path);
+    if (!file.exists() || !file.isFile() || !file.canRead()) return null;
+
+    FileInputStream input = new FileInputStream(file);
+    try {
+      BitmapFactory.Options options = new BitmapFactory.Options();
+      options.inPreferredConfig = Bitmap.Config.ARGB_8888;
+      return BitmapFactory.decodeStream(input, null, options);
+    } finally {
+      input.close();
+    }
+  }
+
+  private String safeText(String value) {
+    return value == null ? "" : value.trim();
   }
 
   private int drawWrappedText(Canvas canvas, String text, Paint paint,
-                              int x, int y, int maxWidth, int lineHeight, int maxLines) {
+      int x, int y, int maxWidth, int lineHeight, int maxLines) {
+
     if (text == null || text.length() == 0) return y;
+
     String[] words = text.split("\\s+");
     String line = "";
     int lines = 0;
+
     for (String word : words) {
       String test = line.length() == 0 ? word : line + " " + word;
       if (paint.measureText(test) > maxWidth && line.length() > 0) {
@@ -128,6 +204,7 @@ public class KioPerabotLabelRaster extends AndroidNonvisibleComponent {
         line = test;
       }
     }
+
     if (line.length() > 0 && lines < maxLines) {
       canvas.drawText(line, x, y, paint);
       y += lineHeight;
@@ -135,35 +212,37 @@ public class KioPerabotLabelRaster extends AndroidNonvisibleComponent {
     return y;
   }
 
+  /* ESC/POS GS v 0: 1D 76 30 m xL xH yL yH [data]. Bit 1 = titik hitam. */
   private YailList toEscPosRaster(Bitmap bitmap, int threshold) {
     int width = bitmap.getWidth();
     int height = bitmap.getHeight();
     int widthBytes = width / 8;
-    List<Integer> out = new ArrayList<Integer>();
+    List<Integer> output = new ArrayList<Integer>();
 
-    // GS v 0: 1D 76 30 m xL xH yL yH
-    out.add(29); out.add(118); out.add(48); out.add(0);
-    out.add(widthBytes & 255);
-    out.add((widthBytes >> 8) & 255);
-    out.add(height & 255);
-    out.add((height >> 8) & 255);
+    output.add(29);
+    output.add(118);
+    output.add(48);
+    output.add(0);
+    output.add(widthBytes & 255);
+    output.add((widthBytes >> 8) & 255);
+    output.add(height & 255);
+    output.add((height >> 8) & 255);
 
     for (int y = 0; y < height; y++) {
-      for (int xb = 0; xb < widthBytes; xb++) {
+      for (int byteX = 0; byteX < widthBytes; byteX++) {
         int value = 0;
         for (int bit = 0; bit < 8; bit++) {
-          int pixel = bitmap.getPixel(xb * 8 + bit, y);
-          int r = Color.red(pixel);
-          int g = Color.green(pixel);
-          int b = Color.blue(pixel);
-          int gray = (r * 299 + g * 587 + b * 114) / 1000;
+          int pixel = bitmap.getPixel(byteX * 8 + bit, y);
+          int gray = (Color.red(pixel) * 299
+              + Color.green(pixel) * 587
+              + Color.blue(pixel) * 114) / 1000;
           if (gray < threshold) value |= (1 << (7 - bit));
         }
-        out.add(value);
+        output.add(value);
       }
     }
-    // Feed after raster image so the next print starts on a fresh line.
-    out.add(10);
-    return YailList.makeList(out);
+
+    output.add(10);
+    return YailList.makeList(output);
   }
 }
