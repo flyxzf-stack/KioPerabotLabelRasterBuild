@@ -6,6 +6,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Typeface;
+import android.graphics.drawable.BitmapDrawable;
 import android.net.Uri;
 
 import com.google.appinventor.components.annotations.Extension;
@@ -15,6 +16,7 @@ import com.google.appinventor.components.runtime.ComponentContainer;
 import com.google.appinventor.components.runtime.Form;
 import com.google.appinventor.components.runtime.errors.YailRuntimeError;
 import com.google.appinventor.components.runtime.util.YailList;
+import com.google.appinventor.components.runtime.util.MediaUtil;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -104,7 +106,7 @@ public class KioPerabotLabelRaster extends AndroidNonvisibleComponent {
       y = drawWrappedText(canvas, safeText(itemName), namePaint,
           textX, y, textWidth, 26, 2);
       y += 5;
-      canvas.drawText("Rp " + safeText(itemPrice), textX, y, namePaint);
+      canvas.drawText("Rp " + formatPrice(itemPrice), textX, y, namePaint);
       y += 28;
       canvas.drawText("Kode: " + safeText(itemCode), textX, y, detailPaint);
 
@@ -123,16 +125,35 @@ public class KioPerabotLabelRaster extends AndroidNonvisibleComponent {
     }
   }
 
-  /* Membaca content URI, file URI, path absolut, dan folder privat aplikasi. */
+  /*
+   * Membaca gambar menggunakan mekanisme media MIT App Inventor terlebih dahulu.
+   * Ini penting untuk file yang dibuat oleh File component dengan Scope App.
+   * Jika gagal, coba pembacaan langsung sebagai cadangan.
+   */
   private Bitmap loadBitmap(String inputPath) throws Exception {
-    if (inputPath == null || inputPath.trim().length() == 0) return null;
+    if (inputPath == null || inputPath.trim().length() == 0) {
+      return null;
+    }
 
     String path = inputPath.trim();
 
+    // Percobaan pertama: pembaca file/media resmi MIT App Inventor.
+    try {
+      BitmapDrawable drawable = MediaUtil.getBitmapDrawable(form, path);
+      if (drawable != null && drawable.getBitmap() != null) {
+        return drawable.getBitmap();
+      }
+    } catch (Exception ignored) {
+      // Lanjutkan ke metode pembacaan cadangan di bawah.
+    }
+
+    // Tangani URI content:// secara langsung.
     if (path.startsWith("content://")) {
       InputStream input = form.getContentResolver()
           .openInputStream(Uri.parse(path));
-      if (input == null) return null;
+      if (input == null) {
+        return null;
+      }
       try {
         return BitmapFactory.decodeStream(input);
       } finally {
@@ -140,34 +161,51 @@ public class KioPerabotLabelRaster extends AndroidNonvisibleComponent {
       }
     }
 
+    // Ubah file URI menjadi path filesystem.
     if (path.startsWith("file://") || path.startsWith("file:/")) {
       path = Uri.parse(path).getPath();
     }
 
+    // Coba path lengkap yang diberikan dari blok PathQR.
     Bitmap bitmap = decodeFile(path);
-    if (bitmap != null) return bitmap;
+    if (bitmap != null) {
+      return bitmap;
+    }
 
+    // Coba nama file di folder privat eksternal aplikasi.
     String fileName = new File(path).getName();
 
     File externalDir = form.getExternalFilesDir(null);
     if (externalDir != null) {
-      bitmap = decodeFile(new File(externalDir, fileName).getAbsolutePath());
-      if (bitmap != null) return bitmap;
+      bitmap = decodeFile(
+          new File(externalDir, fileName).getAbsolutePath());
+      if (bitmap != null) {
+        return bitmap;
+      }
     }
 
+    // Coba folder internal aplikasi.
     File internalDir = form.getFilesDir();
     if (internalDir != null) {
-      bitmap = decodeFile(new File(internalDir, fileName).getAbsolutePath());
-      if (bitmap != null) return bitmap;
+      bitmap = decodeFile(
+          new File(internalDir, fileName).getAbsolutePath());
+      if (bitmap != null) {
+        return bitmap;
+      }
     }
 
     return null;
   }
 
   private Bitmap decodeFile(String path) throws Exception {
-    if (path == null || path.trim().length() == 0) return null;
+    if (path == null || path.trim().length() == 0) {
+      return null;
+    }
+
     File file = new File(path);
-    if (!file.exists() || !file.isFile() || !file.canRead()) return null;
+    if (!file.exists() || !file.isFile() || !file.canRead()) {
+      return null;
+    }
 
     FileInputStream input = new FileInputStream(file);
     try {
@@ -181,6 +219,32 @@ public class KioPerabotLabelRaster extends AndroidNonvisibleComponent {
 
   private String safeText(String value) {
     return value == null ? "" : value.trim();
+  }
+
+  /* Mengubah 126000 menjadi 126.000 untuk tampilan harga label. */
+  private String formatPrice(String value) {
+    String text = safeText(value);
+    if (text.length() == 0) {
+      return "";
+    }
+
+    String digits = text.replaceAll("[^0-9]", "");
+    if (digits.length() == 0) {
+      return text;
+    }
+
+    StringBuilder result = new StringBuilder();
+    int firstGroup = digits.length() % 3;
+    if (firstGroup == 0) {
+      firstGroup = 3;
+    }
+
+    result.append(digits.substring(0, firstGroup));
+    for (int i = firstGroup; i < digits.length(); i += 3) {
+      result.append('.');
+      result.append(digits.substring(i, i + 3));
+    }
+    return result.toString();
   }
 
   private int drawWrappedText(Canvas canvas, String text, Paint paint,
