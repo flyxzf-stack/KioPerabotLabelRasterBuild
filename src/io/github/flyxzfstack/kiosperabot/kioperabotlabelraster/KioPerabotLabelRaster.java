@@ -104,8 +104,12 @@ public class KioPerabotLabelRaster extends AndroidNonvisibleComponent {
       y = drawWrappedText(canvas, safeText(itemName), namePaint,
           textX, y, textWidth, 26, 2);
       y += 5;
-      canvas.drawText("Rp " + safeText(itemPrice), textX, y, namePaint);
+      canvas.drawText("Rp " + formatRupiah(itemPrice), textX, y, namePaint);
       y += 28;
+
+      // Kode barang dibuat tebal agar lebih mudah dibaca pada kertas thermal.
+      detailPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+      detailPaint.setTextSize(20f);
       canvas.drawText("Kode: " + safeText(itemCode), textX, y, detailPaint);
 
       return toEscPosRaster(label, blackThreshold);
@@ -197,6 +201,27 @@ public class KioPerabotLabelRaster extends AndroidNonvisibleComponent {
 
   private String safeText(String value) {
     return value == null ? "" : value.trim();
+  }
+
+  /* Mengubah 126000 atau 126.000 menjadi 126.000. */
+  private String formatRupiah(String value) {
+    if (value == null) return "";
+
+    String digits = value.replaceAll("[^0-9]", "");
+    if (digits.length() == 0) return "";
+
+    StringBuilder result = new StringBuilder();
+    int count = 0;
+
+    for (int i = digits.length() - 1; i >= 0; i--) {
+      result.insert(0, digits.charAt(i));
+      count++;
+
+      if (count % 3 == 0 && i > 0) {
+        result.insert(0, '.');
+      }
+    }
+    return result.toString();
   }
 
   private int drawWrappedText(Canvas canvas, String text, Paint paint,
